@@ -50,7 +50,7 @@ A comprehensive Model Context Protocol (MCP) server providing advanced access to
 
 ### **Data Export & Utilities (3 tools)**
 
-- **Specialized Export**: Export data in GFF, GenBank, EMBL, and XML formats
+- **Specialized Export**: Export data in GFF and XML formats
 - **Accession Validation**: Verify UniProt accession number validity
 - **Taxonomic Information**: Detailed taxonomic classification and lineage data
 
@@ -62,7 +62,7 @@ A comprehensive Model Context Protocol (MCP) server providing advanced access to
 
 ### Prerequisites
 
-- Node.js (v16 or higher)
+- Node.js (v26 or higher)
 - npm or yarn
 
 ### Setup
@@ -482,7 +482,7 @@ This comprehensive UniProt MCP Server is developed by **[Augmented Nature](https
 
 ### **Data Export & Utility Tools**
 
-24. `export_protein_data` - Export in specialized formats (GFF, GenBank, EMBL, XML)
+24. `export_protein_data` - Export in specialized formats (GFF and XML)
 25. `validate_accession` - Check accession number validity
 26. `get_taxonomy_info` - Detailed taxonomic information
 
@@ -496,7 +496,7 @@ This comprehensive UniProt MCP Server is developed by **[Augmented Nature](https
 - **Systems Biology**: Pathway integration, protein interactions, functional classification
 - **Advanced Search**: Batch processing, complex filtering, taxonomic search
 - **Literature Integration**: External database links, citations, annotation confidence
-- **Data Export**: Multiple specialized formats (GFF, GenBank, EMBL, XML)
+- **Data Export**: Multiple specialized formats (GFF and XML)
 - **Enhanced Docker Support**: Multi-stage builds with security best practices
 - **Comprehensive Documentation**: Complete tool reference and examples
 - **Developed by Augmented Nature**: Professional bioinformatics platform
@@ -504,9 +504,18 @@ This comprehensive UniProt MCP Server is developed by **[Augmented Nature](https
 ## Citation
 If you use this project in your research or publications, please cite it as follows:
 
-```bibtex @misc{uniprotmcp2025, 
+```bibtex
+@misc{uniprotmcp2025,
 author = {Moudather Chelbi},
 title = {UniProt MCP Server},
 year = {2025},
 howpublished = {https://github.com/Augmented-Nature/Augmented-Nature-UniProt-MCP-Server/},
 note = {Accessed: 2025-06-29}
+}
+```
+
+Name-based searches for homologues and orthologues return candidates. A name match does not establish an evolutionary relationship.
+
+## Local checks
+
+Use Node.js 26 or later. Run `npm ci` and `npm test` to compile and test over MCP stdio using offline fixtures. Run `npm start` to start the built server.

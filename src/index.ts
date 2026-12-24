@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -7,60 +8,11 @@ import {
   ListResourcesRequestSchema,
   ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
+  type Tool,
   McpError,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import axios, { AxiosInstance } from 'axios';
-
-// UniProt API interfaces
-interface ProteinSearchResult {
-  primaryAccession: string;
-  uniProtkbId: string;
-  entryType: string;
-  organism: {
-    scientificName: string;
-    taxonId: number;
-  };
-  proteinDescription: {
-    recommendedName?: {
-      fullName: {
-        value: string;
-      };
-    };
-    submissionNames?: Array<{
-      fullName: {
-        value: string;
-      };
-    }>;
-  };
-  genes?: Array<{
-    geneName: {
-      value: string;
-    };
-  }>;
-}
-
-interface ProteinInfo {
-  primaryAccession: string;
-  uniProtkbId: string;
-  entryType: string;
-  organism: {
-    scientificName: string;
-    commonName?: string;
-    taxonId: number;
-  };
-  proteinDescription: any;
-  genes?: any[];
-  comments?: any[];
-  features?: any[];
-  keywords?: any[];
-  references?: any[];
-  sequence: {
-    value: string;
-    length: number;
-    molWeight: number;
-  };
-}
 
 // Type guards and validation functions
 const isValidSearchArgs = (
@@ -231,6 +183,15 @@ const isValidLocalizationSearchArgs = (
   );
 };
 
+function quoted(value: string) {
+  return '"' + value.replace(/["\\]/g, '\\$&') + '"';
+}
+
+function organismFilter(organism: string) {
+  const value = organism.trim();
+  return /^\d+$/.test(value) ? ' AND organism_id:' + value : ' AND organism_name:' + quoted(value);
+}
+
 class UniProtServer {
   private server: Server;
   private apiClient: AxiosInstance;
@@ -258,6 +219,18 @@ class UniProtServer {
       },
     });
 
+    this.apiClient.interceptors.response.use(response => {
+      const { params, url } = response.config;
+      const data = response.data;
+      if ((params?.format ?? 'json') === 'json') {
+        const valid = url?.endsWith('/search') ? Array.isArray(data?.results) : !!data?.primaryAccession;
+        if (!valid) throw new Error('Invalid UniProt response');
+      } else if (typeof data !== 'string' || /^\s*<(?:!doctype html|html)/i.test(data)) {
+        throw new Error('Invalid UniProt export');
+      }
+      return response;
+    });
+
     this.setupResourceHandlers();
     this.setupToolHandlers();
 
@@ -270,6 +243,7 @@ class UniProtServer {
   }
 
   private setupResourceHandlers() {
+    this.server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [] }));
     // List available resource templates
     this.server.setRequestHandler(
       ListResourceTemplatesRequestSchema,
@@ -394,7 +368,7 @@ class UniProtServer {
   }
 
   private setupToolHandlers() {
-    this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    const catalog: { tools: Tool[] } = {
       tools: [
         // Original tools
         {
@@ -402,10 +376,11 @@ class UniProtServer {
           description: 'Search UniProt database for proteins by name, keyword, or organism',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              query: { type: 'string', description: 'Search query (protein name, keyword, or complex search)' },
-              organism: { type: 'string', description: 'Organism name or taxonomy ID to filter results' },
-              size: { type: 'number', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
+              query: { type: 'string', pattern: '\\S', description: 'Search query (protein name, keyword, or complex search)' },
+              organism: { type: 'string', pattern: '\\S', description: 'Organism name or taxonomy ID to filter results' },
+              size: { type: 'integer', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
               format: { type: 'string', enum: ['json', 'tsv', 'fasta', 'xml'], description: 'Output format (default: json)' },
             },
             required: ['query'],
@@ -416,8 +391,9 @@ class UniProtServer {
           description: 'Get detailed information for a specific protein by UniProt accession',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number (e.g., P04637)' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number (e.g., P04637)' },
               format: { type: 'string', enum: ['json', 'tsv', 'fasta', 'xml'], description: 'Output format (default: json)' },
             },
             required: ['accession'],
@@ -428,10 +404,11 @@ class UniProtServer {
           description: 'Search for proteins by gene name or symbol',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              gene: { type: 'string', description: 'Gene name or symbol (e.g., BRCA1, INS)' },
-              organism: { type: 'string', description: 'Organism name or taxonomy ID to filter results' },
-              size: { type: 'number', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
+              gene: { type: 'string', pattern: '\\S', description: 'Gene name or symbol (e.g., BRCA1, INS)' },
+              organism: { type: 'string', pattern: '\\S', description: 'Organism name or taxonomy ID to filter results' },
+              size: { type: 'integer', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
             },
             required: ['gene'],
           },
@@ -441,8 +418,9 @@ class UniProtServer {
           description: 'Get the amino acid sequence for a protein',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
               format: { type: 'string', enum: ['fasta', 'json'], description: 'Output format (default: fasta)' },
             },
             required: ['accession'],
@@ -453,8 +431,9 @@ class UniProtServer {
           description: 'Get functional features and domains for a protein',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
@@ -465,8 +444,9 @@ class UniProtServer {
           description: 'Compare multiple proteins side-by-side with sequence and feature comparison',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accessions: { type: 'array', items: { type: 'string' }, description: 'Array of UniProt accession numbers (2-10)', minItems: 2, maxItems: 10 },
+              accessions: { type: 'array', items: { type: 'string', pattern: '\\S' }, description: 'Array of UniProt accession numbers (2-10)', minItems: 2, maxItems: 10 },
               format: { type: 'string', enum: ['json', 'tsv'], description: 'Output format (default: json)' },
             },
             required: ['accessions'],
@@ -474,26 +454,28 @@ class UniProtServer {
         },
         {
           name: 'get_protein_homologs',
-          description: 'Find homologous proteins across different species',
+          description: 'Find name-matched candidates. This search does not establish evolutionary relationships.',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
-              organism: { type: 'string', description: 'Target organism to find homologs in' },
-              size: { type: 'number', description: 'Number of results to return (1-100, default: 25)', minimum: 1, maximum: 100 },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
+              organism: { type: 'string', pattern: '\\S', description: 'Target organism to find homologs in' },
+              size: { type: 'integer', description: 'Number of results to return (1-100, default: 25)', minimum: 1, maximum: 100 },
             },
             required: ['accession'],
           },
         },
         {
           name: 'get_protein_orthologs',
-          description: 'Identify orthologous proteins for evolutionary studies',
+          description: 'Find name-matched candidates. This search does not establish evolutionary relationships.',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
-              organism: { type: 'string', description: 'Target organism to find orthologs in' },
-              size: { type: 'number', description: 'Number of results to return (1-100, default: 25)', minimum: 1, maximum: 100 },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
+              organism: { type: 'string', pattern: '\\S', description: 'Target organism to find orthologs in' },
+              size: { type: 'integer', description: 'Number of results to return (1-100, default: 25)', minimum: 1, maximum: 100 },
             },
             required: ['accession'],
           },
@@ -503,8 +485,9 @@ class UniProtServer {
           description: 'Retrieve evolutionary relationships and phylogenetic data',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
@@ -515,8 +498,9 @@ class UniProtServer {
           description: 'Retrieve 3D structure information from PDB references',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
@@ -526,8 +510,9 @@ class UniProtServer {
           description: 'Enhanced domain analysis with InterPro, Pfam, and SMART annotations',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
@@ -537,8 +522,9 @@ class UniProtServer {
           description: 'Disease-associated variants and mutations',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
@@ -548,8 +534,9 @@ class UniProtServer {
           description: 'Amino acid composition, hydrophobicity, and other sequence properties',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
@@ -560,8 +547,9 @@ class UniProtServer {
           description: 'Associated biological pathways (KEGG, Reactome)',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
@@ -571,8 +559,9 @@ class UniProtServer {
           description: 'Protein-protein interaction networks',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
@@ -582,11 +571,12 @@ class UniProtServer {
           description: 'Search proteins by GO terms or functional annotations',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              goTerm: { type: 'string', description: 'Gene Ontology term (e.g., GO:0005524)' },
-              function: { type: 'string', description: 'Functional description or keyword' },
-              organism: { type: 'string', description: 'Organism name or taxonomy ID to filter results' },
-              size: { type: 'number', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
+              goTerm: { type: 'string', pattern: '\\S', description: 'Gene Ontology term (e.g., GO:0005524)' },
+              function: { type: 'string', pattern: '\\S', description: 'Functional description or keyword' },
+              organism: { type: 'string', pattern: '\\S', description: 'Organism name or taxonomy ID to filter results' },
+              size: { type: 'integer', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
             },
             required: [],
           },
@@ -596,10 +586,11 @@ class UniProtServer {
           description: 'Find proteins by subcellular localization',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              localization: { type: 'string', description: 'Subcellular localization (e.g., nucleus, mitochondria)' },
-              organism: { type: 'string', description: 'Organism name or taxonomy ID to filter results' },
-              size: { type: 'number', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
+              localization: { type: 'string', pattern: '\\S', description: 'Subcellular localization (e.g., nucleus, mitochondria)' },
+              organism: { type: 'string', pattern: '\\S', description: 'Organism name or taxonomy ID to filter results' },
+              size: { type: 'integer', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
             },
             required: ['localization'],
           },
@@ -610,8 +601,9 @@ class UniProtServer {
           description: 'Process multiple accessions efficiently',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accessions: { type: 'array', items: { type: 'string' }, description: 'Array of UniProt accession numbers (1-100)', minItems: 1, maxItems: 100 },
+              accessions: { type: 'array', items: { type: 'string', pattern: '\\S' }, description: 'Array of UniProt accession numbers (1-100)', minItems: 1, maxItems: 100 },
               format: { type: 'string', enum: ['json', 'tsv', 'fasta'], description: 'Output format (default: json)' },
             },
             required: ['accessions'],
@@ -622,15 +614,16 @@ class UniProtServer {
           description: 'Complex queries with multiple filters (length, mass, organism, function)',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              query: { type: 'string', description: 'Base search query' },
-              organism: { type: 'string', description: 'Organism name or taxonomy ID' },
-              minLength: { type: 'number', description: 'Minimum sequence length', minimum: 1 },
-              maxLength: { type: 'number', description: 'Maximum sequence length' },
-              minMass: { type: 'number', description: 'Minimum molecular mass (Da)', minimum: 1 },
-              maxMass: { type: 'number', description: 'Maximum molecular mass (Da)' },
-              keywords: { type: 'array', items: { type: 'string' }, description: 'Array of keywords to include' },
-              size: { type: 'number', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
+              query: { type: 'string', pattern: '\\S', description: 'Base search query' },
+              organism: { type: 'string', pattern: '\\S', description: 'Organism name or taxonomy ID' },
+              minLength: { type: 'integer', description: 'Minimum sequence length', minimum: 1 },
+              maxLength: { type: 'integer', minimum: 1, description: 'Maximum sequence length' },
+              minMass: { type: 'integer', description: 'Minimum molecular mass (Da)', minimum: 1 },
+              maxMass: { type: 'integer', minimum: 1, description: 'Maximum molecular mass (Da)' },
+              keywords: { type: 'array', minItems: 1, items: { type: 'string', pattern: '\\S' }, description: 'Array of keywords to include' },
+              size: { type: 'integer', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
             },
             required: [],
           },
@@ -640,10 +633,11 @@ class UniProtServer {
           description: 'Search by detailed taxonomic classification',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              taxonomyId: { type: 'number', description: 'NCBI taxonomy ID', minimum: 1 },
-              taxonomyName: { type: 'string', description: 'Taxonomic name (e.g., Mammalia, Bacteria)' },
-              size: { type: 'number', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
+              taxonomyId: { type: 'integer', description: 'NCBI taxonomy ID', minimum: 1 },
+              taxonomyName: { type: 'string', pattern: '\\S', description: 'Taxonomic name (e.g., Mammalia, Bacteria)' },
+              size: { type: 'integer', description: 'Number of results to return (1-500, default: 25)', minimum: 1, maximum: 500 },
             },
             required: [],
           },
@@ -654,8 +648,9 @@ class UniProtServer {
           description: 'Links to other databases (PDB, EMBL, RefSeq, etc.)',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
@@ -665,8 +660,9 @@ class UniProtServer {
           description: 'Associated publications and citations',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
@@ -676,8 +672,9 @@ class UniProtServer {
           description: 'Quality scores for different annotations',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
@@ -685,12 +682,13 @@ class UniProtServer {
         // Export & Utility Tools
         {
           name: 'export_protein_data',
-          description: 'Export data in specialized formats (GFF, GenBank, etc.)',
+          description: 'Export data in GFF or XML format',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
-              format: { type: 'string', enum: ['gff', 'genbank', 'embl', 'xml'], description: 'Export format' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
+              format: { type: 'string', enum: ['gff', 'xml'], description: 'Export format' },
             },
             required: ['accession', 'format'],
           },
@@ -700,8 +698,9 @@ class UniProtServer {
           description: 'Check if accession numbers are valid',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number to validate' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number to validate' },
             },
             required: ['accession'],
           },
@@ -711,17 +710,23 @@ class UniProtServer {
           description: 'Detailed taxonomic information for organisms',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              accession: { type: 'string', description: 'UniProt accession number' },
+              accession: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
             },
             required: ['accession'],
           },
         },
       ],
-    }));
+    };
+    const ajv = new AjvJsonSchemaValidator();
+    const validators = new Map(catalog.tools.map(tool => [tool.name, ajv.getValidator(tool.inputSchema)]));
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => catalog);
 
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const { name, arguments: args } = request.params;
+      const check = validators.get(name)?.(args ?? {});
+      if (check && !check.valid) throw new McpError(ErrorCode.InvalidParams, check.errorMessage);
 
       switch (name) {
         // Original tools
@@ -798,9 +803,10 @@ class UniProtServer {
     }
 
     try {
-      let query = args.query;
+      const queryText = args.query.trim();
+      let query = args.organism ? '(' + queryText + ')' : queryText;
       if (args.organism) {
-        query += ` AND organism_name:"${args.organism}"`;
+        query += organismFilter(args.organism);
       }
 
       const response = await this.apiClient.get('/uniprotkb/search', {
@@ -850,7 +856,7 @@ class UniProtServer {
         content: [
           {
             type: 'text',
-            text: args.format === 'json'
+            text: (args.format ?? 'json') === 'json'
               ? JSON.stringify(response.data, null, 2)
               : String(response.data),
           },
@@ -877,7 +883,7 @@ class UniProtServer {
     try {
       let query = `gene:"${args.gene}"`;
       if (args.organism) {
-        query += ` AND organism_name:"${args.organism}"`;
+        query += organismFilter(args.organism);
       }
 
       const response = await this.apiClient.get('/uniprotkb/search', {
@@ -1015,7 +1021,10 @@ class UniProtServer {
         content: [
           {
             type: 'text',
-            text: JSON.stringify({ comparison: comparisons }, null, 2),
+            text: args.format === 'tsv'
+              ? ['accession\tname\torganism\tlength\tmass\tfeatures\tdomains',
+                ...comparisons.map(row => Object.values(row).join('\t'))].join('\n')
+              : JSON.stringify({ comparison: comparisons }, null, 2),
           },
         ],
       };
@@ -1043,14 +1052,11 @@ class UniProtServer {
         params: { format: 'json' },
       });
       const protein = proteinResponse.data;
+      if (!protein.proteinDescription?.recommendedName?.fullName?.value) throw new Error('Missing UniProt name for candidate search');
 
-      // Build search query for homologs
-      let query = `reviewed:true`;
-      if (protein.proteinDescription?.recommendedName?.fullName?.value) {
-        query += ` AND (${protein.proteinDescription.recommendedName.fullName.value})`;
-      }
+      let query = 'reviewed:true AND protein_name:' + quoted(protein.proteinDescription.recommendedName.fullName.value);
       if (args.organism) {
-        query += ` AND organism_name:"${args.organism}"`;
+        query += organismFilter(args.organism);
       }
       query += ` NOT accession:"${args.accession}"`;
 
@@ -1094,6 +1100,7 @@ class UniProtServer {
         params: { format: 'json' },
       });
       const protein = proteinResponse.data;
+      if (!protein.genes?.[0]?.geneName?.value) throw new Error('Missing UniProt name for candidate search');
 
       // Build ortholog search (similar function, different organism)
       let query = `reviewed:true`;
@@ -1101,7 +1108,7 @@ class UniProtServer {
         query += ` AND gene:"${protein.genes[0].geneName.value}"`;
       }
       if (args.organism) {
-        query += ` AND organism_name:"${args.organism}"`;
+        query += organismFilter(args.organism);
       }
       query += ` NOT accession:"${args.accession}"`;
 
@@ -1149,8 +1156,6 @@ class UniProtServer {
         accession: protein.primaryAccession,
         organism: protein.organism,
         taxonomicLineage: protein.organism?.lineage || [],
-        evolutionaryOrigin: protein.comments?.filter((c: any) => c.commentType === 'EVOLUTIONARY ORIGIN') || [],
-        phylogeneticRange: protein.comments?.filter((c: any) => c.commentType === 'PHYLOGENETIC RANGE') || [],
       };
 
       return {
@@ -1273,9 +1278,7 @@ class UniProtServer {
         accession: protein.primaryAccession,
         naturalVariants: protein.features?.filter((f: any) => f.type === 'Natural variant') || [],
         mutagenesisFeatures: protein.features?.filter((f: any) => f.type === 'Mutagenesis') || [],
-        diseaseVariants: protein.features?.filter((f: any) =>
-          f.type === 'Natural variant' && f.association?.disease
-        ) || [],
+        diseaseComments: protein.comments?.filter((comment: any) => comment.commentType === 'DISEASE') || [],
         polymorphisms: protein.comments?.filter((c: any) => c.commentType === 'POLYMORPHISM') || [],
       };
 
@@ -1444,6 +1447,7 @@ class UniProtServer {
     }
 
     try {
+      if (!args.goTerm && !args.function) throw new Error('Provide goTerm or function');
       let query = 'reviewed:true';
 
       if (args.goTerm) {
@@ -1455,7 +1459,7 @@ class UniProtServer {
       }
 
       if (args.organism) {
-        query += ` AND organism_name:"${args.organism}"`;
+        query += organismFilter(args.organism);
       }
 
       const response = await this.apiClient.get('/uniprotkb/search', {
@@ -1496,7 +1500,7 @@ class UniProtServer {
       let query = `reviewed:true AND cc_subcellular_location:"${args.localization}"`;
 
       if (args.organism) {
-        query += ` AND organism_name:"${args.organism}"`;
+        query += organismFilter(args.organism);
       }
 
       const response = await this.apiClient.get('/uniprotkb/search', {
@@ -1557,6 +1561,7 @@ class UniProtServer {
       }
 
       return {
+        isError: results.every(item => !item.success),
         content: [
           {
             type: 'text',
@@ -1583,6 +1588,10 @@ class UniProtServer {
     }
 
     try {
+      if ((args.minLength ?? 0) > (args.maxLength ?? Infinity) ||
+          (args.minMass ?? 0) > (args.maxMass ?? Infinity)) {
+        throw new Error('Minimum cannot exceed maximum');
+      }
       let query = 'reviewed:true';
 
       if (args.query) {
@@ -1590,7 +1599,7 @@ class UniProtServer {
       }
 
       if (args.organism) {
-        query += ` AND organism_name:"${args.organism}"`;
+        query += organismFilter(args.organism);
       }
 
       if (args.minLength || args.maxLength) {
@@ -1654,6 +1663,7 @@ class UniProtServer {
     }
 
     try {
+      if (!args.taxonomyId && !args.taxonomyName) throw new Error('Provide taxonomyId or taxonomyName');
       let query = 'reviewed:true';
 
       if (args.taxonomyId) {
@@ -1750,7 +1760,9 @@ class UniProtServer {
       const literatureInfo = {
         accession: protein.primaryAccession,
         references: protein.references || [],
-        pubmedReferences: protein.uniProtKBCrossReferences?.filter((ref: any) => ref.database === 'PubMed') || [],
+        pubmedReferences: (protein.references ?? [])
+          .flatMap((reference: any) => reference.citation?.citationCrossReferences ?? [])
+          .filter((ref: any) => ref.database === 'PubMed'),
         citationCount: protein.references?.length || 0,
       };
 
@@ -1790,7 +1802,7 @@ class UniProtServer {
         accession: protein.primaryAccession,
         entryType: protein.entryType,
         proteinExistence: protein.proteinExistence,
-        annotationScore: protein.annotationScore || 'Not available',
+        annotationScore: protein.annotationScore ?? 'Not available',
         evidenceCodes: protein.features?.map((f: any) => f.evidences).flat().filter(Boolean) || [],
         reviewStatus: protein.entryType === 'UniProtKB reviewed (Swiss-Prot)' ? 'Reviewed' : 'Unreviewed',
         referenceCount: protein.references?.length || 0,
@@ -1859,9 +1871,11 @@ class UniProtServer {
         params: { format: 'json' },
       });
 
+      const inactive = response.data.entryType === 'Inactive';
       const validationResult = {
         accession: args.accession,
-        isValid: true,
+        isValid: !inactive,
+        inactive,
         entryType: response.data.entryType,
         primaryAccession: response.data.primaryAccession,
         exists: true,
@@ -1876,6 +1890,15 @@ class UniProtServer {
         ],
       };
     } catch (error) {
+      const response = axios.isAxiosError(error) ? error.response : undefined;
+      const malformed = response?.status === 400 && Array.isArray(response.data?.messages) &&
+        response.data.messages.some((message: string) => /accession.*invalid format/i.test(message));
+      if (!malformed && response?.status !== 404) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: error instanceof Error ? error.message : 'UniProt request failed' }],
+        };
+      }
       const validationResult = {
         accession: args.accession,
         isValid: false,
