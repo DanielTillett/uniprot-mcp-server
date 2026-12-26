@@ -60,3 +60,10 @@ test('accepts the advertised GFF format and searches by numeric GO ID', async ()
   const search = await call('search_by_function', { goTerm: 'GO:0005524' });
   assert.equal(search.query, 'reviewed:true AND go:0005524');
 });
+
+test('matches entry names and secondary accessions but rejects unrelated records', async () => {
+  for (const accession of ['ENTRY_HUMAN', 'SECONDARY']) {
+    assert.equal((await call('get_protein_info', { accession })).primaryAccession, 'PRIMARY');
+  }
+  await assert.rejects(call('get_protein_info', { accession: 'UNRELATED' }), /different accession/);
+});

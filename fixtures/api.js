@@ -8,6 +8,10 @@ axios.defaults.adapter = async config => {
   }
   if (url.endsWith('/bogus')) throw new axios.AxiosError('invalid', 'ERR_BAD_REQUEST', config, null,
     { status: 400, data: { messages: ["The 'accession' value has invalid format."] } });
+  if (url.endsWith('/ENTRY_HUMAN') || url.endsWith('/SECONDARY')) {
+    return { config, data: { primaryAccession: 'PRIMARY', uniProtkbId: 'ENTRY_HUMAN',
+      secondaryAccessions: ['SECONDARY'], entryType: 'Example' } };
+  }
   if (url.endsWith('/OLD')) return { config, data: { primaryAccession: 'OLD', entryType: 'Inactive' } };
   if (url.endsWith('/REF')) return { config, data: { primaryAccession: 'REF',
     references: [{ citation: { citationCrossReferences: [{ database: 'PubMed', id: '1' }] } }] } };

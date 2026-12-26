@@ -224,6 +224,12 @@ class UniProtServer {
       const data = response.data;
       if ((params?.format ?? 'json') === 'json') {
         const valid = url?.endsWith('/search') ? Array.isArray(data?.results) : !!data?.primaryAccession;
+        const requested = url?.match(/\/uniprotkb\/([^/?]+)$/)?.[1]?.toUpperCase();
+        if (valid && requested && requested !== 'SEARCH' &&
+            ![data.primaryAccession, data.uniProtkbId, ...(data.secondaryAccessions ?? [])].some(id =>
+              typeof id === 'string' && id.toUpperCase() === requested)) {
+          throw new Error('UniProt returned a different accession');
+        }
         if (!valid) throw new Error('Invalid UniProt response');
       } else if (typeof data !== 'string' || /^\s*<(?:!doctype html|html)/i.test(data)) {
         throw new Error('Invalid UniProt export');
