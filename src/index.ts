@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createRequire } from 'node:module';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -13,6 +14,8 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import axios, { AxiosInstance } from 'axios';
+
+const { version } = createRequire(import.meta.url)('../package.json');
 
 // Type guards and validation functions
 const isValidSearchArgs = (
@@ -200,7 +203,7 @@ class UniProtServer {
     this.server = new Server(
       {
         name: 'uniprot-server',
-        version: '0.1.0',
+        version,
       },
       {
         capabilities: {
@@ -215,7 +218,7 @@ class UniProtServer {
       baseURL: 'https://rest.uniprot.org',
       timeout: 30000,
       headers: {
-        'User-Agent': 'UniProt-MCP-Server/0.1.0',
+        'User-Agent': `UniProt-MCP-Server/${version}`,
       },
     });
 
