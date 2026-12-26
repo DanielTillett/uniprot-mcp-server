@@ -1451,7 +1451,8 @@ class UniProtServer {
       let query = 'reviewed:true';
 
       if (args.goTerm) {
-        query += ` AND go:"${args.goTerm}"`;
+        const id = /^(?:GO:)?(\d{7})$/i.exec(args.goTerm.trim());
+        query += id ? ` AND go:${id[1]}` : ` AND go:"${args.goTerm}"`;
       }
 
       if (args.function) {
@@ -1831,10 +1832,6 @@ class UniProtServer {
 
   // Export & Utility Tools
   private async handleExportProteinData(args: any) {
-    if (!isValidProteinInfoArgs(args)) {
-      throw new McpError(ErrorCode.InvalidParams, 'Invalid export protein data arguments');
-    }
-
     try {
       const response = await this.apiClient.get(`/uniprotkb/${args.accession}`, {
         params: { format: args.format },

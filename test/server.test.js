@@ -50,3 +50,13 @@ test('distinguishes malformed and inactive accessions and reads citation referen
   const search = await call('search_proteins', { query: 'example', organism: '9606' });
   assert.match(search.query, /organism_id:9606/);
 });
+
+test('accepts the advertised GFF format and searches by numeric GO ID', async () => {
+  const result = await client.callTool({
+    name: 'export_protein_data', arguments: { accession: 'EXAMPLE', format: 'gff' },
+  });
+  assert.ok(!result.isError);
+  assert.match(result.content[0].text, /^##gff-version 3/);
+  const search = await call('search_by_function', { goTerm: 'GO:0005524' });
+  assert.equal(search.query, 'reviewed:true AND go:0005524');
+});

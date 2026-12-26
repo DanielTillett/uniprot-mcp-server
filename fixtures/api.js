@@ -12,6 +12,7 @@ axios.defaults.adapter = async config => {
   if (url.endsWith('/REF')) return { config, data: { primaryAccession: 'REF',
     references: [{ citation: { citationCrossReferences: [{ database: 'PubMed', id: '1' }] } }] } };
   if (url.endsWith('/BAD')) return { config, data: '<html>maintenance</html>' };
+  if (params?.format === 'gff') return { config, data: '##gff-version 3\n' };
   if (url.endsWith('/search')) return { config, data: { results: [], query: params.query } };
   return { config, data: { primaryAccession: 'EXAMPLE', entryType: 'Example' } };
 };
